@@ -17,7 +17,7 @@ import sys
 import tempfile
 import time
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -44,6 +44,24 @@ def load_cert_pem():
         return fh.read()
 
 
+def fixture_cert_info():
+    """Validity window of the shared 30-day fixture cert.
+
+    make_fixtures.py mints this cert fresh on whatever day the corpus is
+    generated, so tests must state expectations against the cert's own
+    dates — never against the date the corpus was first generated.
+    """
+    b64 = er.PEM_RE.search(load_cert_pem()).group(1)
+    der = base64.b64decode(b"".join(b64.split()))
+    return er.parse_certificate_der(der)
+
+
+def fixture_cert_now():
+    """A scan clock on the fixture cert's first valid day: the cert then
+    has its full 30 days left, on any generation date."""
+    return fixture_cert_info().not_before
+
+
 class TestDerParser(unittest.TestCase):
     def test_parse_real_cert(self):
         pem = load_cert_pem()
@@ -53,8 +71,9 @@ class TestDerParser(unittest.TestCase):
         self.assertEqual(info.subject.split(",")[0],
                          "CN=expiring-soon.example.test")
         self.assertEqual(info.subject, info.issuer)  # self-signed fixture
-        # 30-day cert minted 2026-11-10 -> notAfter in early Dec 2026
-        self.assertEqual((info.not_after.year, info.not_after.month), (2026, 12))
+        # 30-day cert (make_fixtures.py): notAfter is notBefore + 30
+        # days, whatever date the corpus was generated on.
+        self.assertEqual((info.not_after - info.not_before).days, 30)
         self.assertLess(info.not_before, info.not_after)
 
     def test_utc_and_generalized_time(self):
@@ -212,7 +231,10 @@ class TestCli(unittest.TestCase):
         self.assertEqual(data["exit_code"], 2)
         self.assertTrue(all("eyJ" not in json.dumps(f) or len(f.get("evidence", "")) <= 10
                             for f in data["findings"]))
-        proc = self.run_cli(f"{base}/fault_cert_expiring_30d", "--now", "2026-11-10")
+        # The 30-day fixture cert is expiring on its generation date —
+        # derive that date from the cert, not from a fixed calendar date.
+        gen = fixture_cert_info().not_before.date().isoformat()
+        proc = self.run_cli(f"{base}/fault_cert_expiring_30d", "--now", gen)
         self.assertEqual(proc.returncode, 1)
         proc = self.run_cli(f"{base}/clean_no_artefacts", "--now", "2026-11-10")
         self.assertEqual(proc.returncode, 0)
@@ -220,8 +242,9 @@ class TestCli(unittest.TestCase):
 
     def test_days_threshold_and_show_safe(self):
         base = os.path.join(ROOT, "fixtures")
+        gen = fixture_cert_info().not_before.date().isoformat()
         proc = self.run_cli(f"{base}/fault_cert_expiring_30d", "--now",
-                            "2026-11-10", "--days", "10")
+                            gen, "--days", "10")
         self.assertEqual(proc.returncode, 0)  # 30d out is safe under a 10d window
         proc = self.run_cli(f"{base}/clean_cert_far_future", "--now",
                             "2026-11-10", "--show-safe")
@@ -231,10 +254,15 @@ class TestCli(unittest.TestCase):
     def test_now_override_changes_classification(self):
         base = os.path.join(ROOT, "fixtures")
         # Same cert: expiring at generation date, expired 60 days later.
+        # Both clocks derive from the cert itself, so the test holds
+        # whenever the corpus was generated.
+        info = fixture_cert_info()
+        fresh = info.not_before.date().isoformat()
+        long_after = (info.not_after + timedelta(days=30)).date().isoformat()
         self.assertEqual(
-            self.run_cli(f"{base}/fault_cert_expired", "--now", "2026-11-10").returncode, 1)
+            self.run_cli(f"{base}/fault_cert_expired", "--now", fresh).returncode, 1)
         self.assertEqual(
-            self.run_cli(f"{base}/fault_cert_expired", "--now", "2027-01-09").returncode, 2)
+            self.run_cli(f"{base}/fault_cert_expired", "--now", long_after).returncode, 2)
 
     def test_symlink_is_unscanned_not_followed(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -437,7 +465,7 @@ class TestOidAndTimes(unittest.TestCase):
 class TestDerAndPemWarnings(unittest.TestCase):
     """Fix 7: cert-extension DER failures and loose PEM problems warn."""
 
-    def scan_tmp(self, files):
+    def scan_tmp(self, files, now=NOW):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         for rel, content in files.items():
@@ -446,7 +474,7 @@ class TestDerAndPemWarnings(unittest.TestCase):
             mode = "wb" if isinstance(content, bytes) else "w"
             with open(full, mode) as fh:
                 fh.write(content)
-        return er.scan(tmp.name, now=NOW)
+        return er.scan(tmp.name, now=now)
 
     def test_garbage_der_extension_warns(self):
         result = self.scan_tmp({"cert.der": "this is not a certificate"})
@@ -459,7 +487,8 @@ class TestDerAndPemWarnings(unittest.TestCase):
         self.assertTrue(any("DER parse" in w for w in result.warnings))
 
     def test_pem_text_crt_does_not_der_warn(self):
-        result = self.scan_tmp({"cert.crt": load_cert_pem()})
+        result = self.scan_tmp({"cert.crt": load_cert_pem()},
+                               now=fixture_cert_now())
         self.assertFalse(any("DER parse" in w for w in result.warnings))
         self.assertEqual(len([f for f in result.findings
                               if f.kind == "certificate"]), 1)
@@ -546,7 +575,7 @@ def _build_pkcs12(cert_der=None, encrypted=False):
 class TestContainersAndEmbedded(unittest.TestCase):
     """PKCS#12 / PKCS#7 containers and embedded base64 certificates."""
 
-    def scan_tmp(self, files):
+    def scan_tmp(self, files, now=NOW):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         for rel, content in files.items():
@@ -555,11 +584,11 @@ class TestContainersAndEmbedded(unittest.TestCase):
             mode = "wb" if isinstance(content, bytes) else "w"
             with open(full, mode) as fh:
                 fh.write(content)
-        return er.scan(tmp.name, now=NOW)
+        return er.scan(tmp.name, now=now)
 
     def test_pkcs7_der_cert_found(self):
         result = self.scan_tmp({"bundle.p7b": _build_pkcs7(
-            _fixture_cert_der())})
+            _fixture_cert_der())}, now=fixture_cert_now())
         certs = [f for f in result.findings if f.kind == "certificate"]
         self.assertEqual(len(certs), 1)
         self.assertEqual(certs[0].evidence, "PKCS#7 certificate")
@@ -567,7 +596,7 @@ class TestContainersAndEmbedded(unittest.TestCase):
 
     def test_pkcs12_unencrypted_bag_cert_found(self):
         result = self.scan_tmp({"bundle.p12": _build_pkcs12(
-            _fixture_cert_der())})
+            _fixture_cert_der())}, now=fixture_cert_now())
         certs = [f for f in result.findings if f.kind == "certificate"]
         self.assertEqual(len(certs), 1)
         self.assertEqual(certs[0].evidence, "PKCS#12 certificate")
@@ -593,7 +622,7 @@ class TestContainersAndEmbedded(unittest.TestCase):
                 _fixture_cert_der()).decode(),
             "random_blob": base64.b64encode(b"x" * 400).decode(),
         })
-        result = self.scan_tmp({"config.json": doc})
+        result = self.scan_tmp({"config.json": doc}, now=fixture_cert_now())
         certs = [f for f in result.findings if f.kind == "certificate"]
         self.assertEqual(len(certs), 1)
         self.assertEqual(certs[0].evidence, "embedded base64 certificate")
@@ -608,13 +637,14 @@ class TestContainersAndEmbedded(unittest.TestCase):
 
     def test_pem_block_in_json_string(self):
         doc = json.dumps({"pem": load_cert_pem().decode()})
-        result = self.scan_tmp({"config.json": doc})
+        result = self.scan_tmp({"config.json": doc}, now=fixture_cert_now())
         certs = [f for f in result.findings if f.kind == "certificate"]
         self.assertEqual(len(certs), 1)
         self.assertEqual(certs[0].evidence, "PEM certificate")
 
     def test_pem_cert_not_double_counted_as_embedded(self):
-        result = self.scan_tmp({"cert.pem": load_cert_pem()})
+        result = self.scan_tmp({"cert.pem": load_cert_pem()},
+                               now=fixture_cert_now())
         certs = [f for f in result.findings if f.kind == "certificate"]
         self.assertEqual(len(certs), 1)
         self.assertEqual(certs[0].evidence, "PEM certificate")
@@ -809,7 +839,7 @@ class TestDocExemption(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             with open(os.path.join(tmp, "CHANGELOG"), "wb") as fh:
                 fh.write(load_cert_pem())
-            result = er.scan(tmp, now=NOW)
+            result = er.scan(tmp, now=fixture_cert_now())
             self.assertEqual(result.findings, [])
             self.assertEqual(result.suppressed_in_docs, 1)
 
