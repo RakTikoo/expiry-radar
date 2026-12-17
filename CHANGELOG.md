@@ -2,7 +2,11 @@
 
 All notable changes to Expiry Radar, newest first. Versions are tagged
 on GitHub (`v0.1`, `v0.2`, …) and consumers pin them as
-`uses: RakTikoo/expiry-radar@v0.3.1`.
+`uses: RakTikoo/expiry-radar@v0.3.2`.
+
+## v0.3.2 — 2026-12-17
+
+- Fixed PyPI project metadata (project links and description text). No functional changes.
 
 ## v0.3.1 — 2026-11-20
 

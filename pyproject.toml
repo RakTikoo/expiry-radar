@@ -9,7 +9,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "expiry-radar"
-version = "0.3.1"
+version = "0.3.2"
 description = "Find expiring certificates, JWTs and hardcoded valid-until dates in a repo before they break it. Single file, stdlib only."
 readme = "README.md"
 requires-python = ">=3.9"
@@ -24,6 +24,7 @@ classifiers = [
 [project.urls]
 Homepage = "https://github.com/RakTikoo/expiry-radar"
 Repository = "https://github.com/RakTikoo/expiry-radar"
+Issues = "https://github.com/RakTikoo/expiry-radar/issues"
 
 [project.scripts]
 expiry-radar = "expiry_radar:main"
