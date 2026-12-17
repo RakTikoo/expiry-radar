@@ -1,5 +1,7 @@
 # ⏰ Expiry Radar — find certificates and tokens in your repo that will expire
 
+<p align="center"><img src="docs/icon.png" width="120" alt="Expiry Radar icon"></p>
+
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/RakTikoo/expiry-radar)
 
 [![Tests](https://github.com/RakTikoo/expiry-radar/actions/workflows/tests.yml/badge.svg)](https://github.com/RakTikoo/expiry-radar/actions/workflows/tests.yml)
