@@ -15,7 +15,7 @@ dates that are already sitting there, and report days-to-expiry per item.
 Python standard library only. No network, no account, no token, no LLM.
 Scanned files are read as bytes and never executed.
 
-**Install in one step:** `pip install git+https://github.com/RakTikoo/expiry-radar`,
+**Install in one step:** `pip install expiry-radar`,
 then run `expiry-radar /path/to/repo` — or just download the single
 `expiry_radar.py` file and run it with Python 3.9+. Full options are
 under [Install & run](#install--run).
@@ -69,9 +69,11 @@ Or install it as a command with pip (still the same single file,
 standard library only):
 
 ```bash
-pip install git+https://github.com/RakTikoo/expiry-radar
+pip install expiry-radar
 expiry-radar /path/to/repo
 ```
+
+From source: `pip install git+https://github.com/RakTikoo/expiry-radar`
 
 The same command via pipx or uv:
 

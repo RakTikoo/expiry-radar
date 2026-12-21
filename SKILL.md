@@ -26,8 +26,10 @@ curl -O https://raw.githubusercontent.com/RakTikoo/expiry-radar/v0.3.2/expiry_ra
 Or install it as a command with pip (same single file):
 
 ```bash
-pip install git+https://github.com/RakTikoo/expiry-radar
+pip install expiry-radar
 ```
+
+From source: `pip install git+https://github.com/RakTikoo/expiry-radar`
 
 The pip route provides the `expiry-radar` command, with the same flags.
 
