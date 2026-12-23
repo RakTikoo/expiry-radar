@@ -32,13 +32,21 @@ Scans git-tracked files (fallback: a plain directory walk) for:
      config files use: a long base64 string that decodes to a DER
      certificate), and PEM blocks carried as JSON string literals
      (newlines escaped as \\n).
+ 10. (v0.4) Live TLS probing, strictly opt-in: `--live HOST …` connects
+     to the named endpoints and classifies the certificate each server
+     *presents*, with the same parser and the same "dates only" stance
+     (the chain is not validated — an expired or self-signed cert is
+     exactly what this mode exists to report, so verification must not
+     block reading it). This is the ONLY mode that touches the network,
+     and only for the hosts named on the command line; the default
+     repo scan stays fully offline.
 
 Reports: human text (default), `--json`, and `--sarif` (SARIF 2.1.0 for
 GitHub code scanning; mutually exclusive with `--json`).
 
 Static analysis only: scanned files are read as bytes and never executed,
-imported, or evaluated. Python standard library only. No network, no
-account, no token.
+imported, or evaluated. Python standard library only. No account, no
+token, and no network except the opt-in `--live` probe above.
 
 Exit codes: 0 = clean, 1 = something expiring within the window,
 2 = something already expired, 3 = usage error (bad arguments, bad
@@ -55,6 +63,8 @@ import fnmatch
 import json
 import os
 import re
+import socket
+import ssl
 import stat
 import subprocess
 import sys
@@ -63,7 +73,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
-__version__ = "0.3.2"
+__version__ = "0.4.0"
 
 MAX_FILE_SIZE = 5 * 1024 * 1024  # 5 MiB — larger files are listed as unscanned
 DEFAULT_DAYS = 90
@@ -398,7 +408,8 @@ def parse_certificate_der(der: bytes) -> CertInfo:
 @dataclass
 class Finding:
     kind: str            # certificate | jwt | fixture-date |
-                         # epoch-expiry | jwk-expiry | openssl-expiry
+                         # epoch-expiry | jwk-expiry | openssl-expiry |
+                         # live-certificate
     status: str          # expired | expiring | safe
     path: str            # repo-relative, forward slashes
     line: int            # 1-based; 1 for whole-file artefacts
@@ -1629,15 +1640,175 @@ def scan(root: str, now: datetime, days: int = DEFAULT_DAYS,
 
 
 # --------------------------------------------------------------------------
+# Live TLS probing (v0.4, opt-in --live only)
+#
+# The default scan above never touches the network — that is a stated
+# promise of this tool, and it stands. This section is the single,
+# explicitly requested exception: the operator names the hosts, and
+# only those hosts are contacted. The certificate a server *presents*
+# is parsed with the same DER parser and classified with the same
+# window as a certificate found in a repo.
+#
+# The TLS chain is deliberately NOT validated (CERT_NONE): an expired
+# or self-signed certificate cannot complete a verified handshake, and
+# those are exactly the certificates this mode exists to report. The
+# stance is the same one repo mode takes — dates only, no signature or
+# chain checks — and the finding's evidence says so out loud. A failed
+# probe (DNS, connect, TLS, timeout, no certificate, unparseable
+# certificate) is reported as unscanned with the reason, never as a
+# silent pass.
+# --------------------------------------------------------------------------
+
+LIVE_DEFAULT_PORT = 443
+LIVE_TIMEOUT = 10.0  # seconds per host, overridable with --timeout
+
+_HOST_LABEL_RE = re.compile(r"^[A-Za-z0-9_](?:[A-Za-z0-9_-]*[A-Za-z0-9_])?$")
+_IPV6_RE = re.compile(r"^[0-9A-Fa-f:.]+$")
+
+
+def parse_live_target(spec: str):
+    """Parse one --live target into (host, port, display).
+
+    Accepted shapes: `host`, `host:port`, `[ipv6]`, `[ipv6]:port`.
+    The default port is 443. `display` is the canonical "host:port"
+    form used as the finding's path. Raises ValueError on anything
+    else — a malformed target is a usage error (exit 3), never a
+    probe of a guessed address.
+    """
+    text = spec.strip()
+    if not text:
+        raise ValueError("empty --live target")
+    port = LIVE_DEFAULT_PORT
+    if text.startswith("["):
+        end = text.find("]")
+        if end < 0:
+            raise ValueError(f"unterminated '[' in --live target {spec!r}")
+        host, rest = text[1:end], text[end + 1:]
+        if rest:
+            if not rest.startswith(":"):
+                raise ValueError(
+                    f"unexpected text after ']' in --live target {spec!r}")
+            port = _parse_live_port(rest[1:], spec)
+        if not host or not _IPV6_RE.match(host) or ":" not in host:
+            raise ValueError(f"invalid IPv6 address in --live target {spec!r}")
+        return host, port, f"[{host}]:{port}"
+    if text.count(":") > 1:
+        raise ValueError(
+            f"--live target {spec!r} looks like a bare IPv6 address; "
+            f"wrap it in [ ] so the port is unambiguous")
+    host = text
+    if ":" in text:
+        host, _, port_text = text.rpartition(":")
+        port = _parse_live_port(port_text, spec)
+    if not host:
+        raise ValueError(f"missing host in --live target {spec!r}")
+    for label in host.split("."):
+        if not _HOST_LABEL_RE.match(label):
+            raise ValueError(
+                f"invalid host name in --live target {spec!r}: "
+                f"labels are letters, digits, '-' and '_'")
+    return host, port, f"{host}:{port}"
+
+
+def _parse_live_port(port_text: str, spec: str) -> int:
+    try:
+        port = int(port_text)
+    except ValueError:
+        raise ValueError(
+            f"invalid port in --live target {spec!r}") from None
+    if not 1 <= port <= 65535:
+        raise ValueError(
+            f"port out of range in --live target {spec!r}")
+    return port
+
+
+def fetch_presented_cert_der(host: str, port: int,
+                             timeout: float) -> bytes:
+    """Connect to (host, port) over TLS and return the presented
+    certificate in DER form. SNI is sent (multi-certificate servers
+    present per-name certs); the chain is not validated, by design —
+    see the section header. Raises OSError / ssl.SSLError on any
+    connection or handshake failure, ValueError if the peer presented
+    no certificate."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    with socket.create_connection((host, port), timeout=timeout) as sock:
+        with context.wrap_socket(sock, server_hostname=host) as tls:
+            der = tls.getpeercert(binary_form=True)
+    if not der:
+        raise ValueError("server presented no certificate")
+    return der
+
+
+def probe_live(target_specs, now: datetime, days: int = DEFAULT_DAYS,
+               timeout: float = LIVE_TIMEOUT) -> ScanResult:
+    """Probe each --live target and classify its presented certificate.
+
+    Returns a ScanResult whose `source` is "live" and whose `root` is
+    the target list. Successful probes count as files_scanned (the
+    live analogue of a scanned file); failed probes land in
+    `unscanned` with the failure as the reason.
+    """
+    targets = [parse_live_target(spec) for spec in target_specs]
+    result = ScanResult(
+        root="live probe: " + ", ".join(d for _, _, d in targets),
+        now=now, days=days, source="live")
+    seen = set()
+    for host, port, display in targets:
+        if display in seen:
+            continue
+        seen.add(display)
+        try:
+            der = fetch_presented_cert_der(host, port, timeout)
+        except (OSError, ssl.SSLError, ValueError) as exc:
+            result.unscanned.append({
+                "path": display,
+                "reason": f"live probe failed: {_cap(exc)}",
+            })
+            continue
+        try:
+            info = parse_certificate_der(der)
+        except (DerError, ValueError, UnicodeDecodeError) as exc:
+            result.warnings.append(
+                f"{display}: presented certificate failed to parse: "
+                f"{_cap(exc)}")
+            result.unscanned.append({
+                "path": display,
+                "reason": "presented certificate could not be parsed — "
+                          "expiry not checked",
+            })
+            continue
+        result.files_scanned += 1
+        status, days_left = classify(info.not_after, now, days)
+        result.findings.append(Finding(
+            kind="live-certificate",
+            status=status,
+            path=display, line=1,
+            expires=info.not_after.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            days_left=days_left,
+            detail=f"subject: {_cap(info.subject)}; "
+                   f"issuer: {_cap(info.issuer)}",
+            evidence="live TLS probe — presented certificate, "
+                     "chain not verified"))
+    result.findings.sort(key=lambda f: (f.status != "expired",
+                                        f.status != "expiring",
+                                        f.days_left, f.path, f.line))
+    return result
+
+
+# --------------------------------------------------------------------------
 # Reporting
 # --------------------------------------------------------------------------
 
 def render_text(result: ScanResult, show_safe: bool = False) -> str:
     lines = []
     lines.append(f"Expiry Radar {__version__} — {_sanitize(result.root)}")
+    scanned_noun = "endpoints probed" if result.source == "live" \
+        else "files scanned"
     lines.append(f"as of {result.now.strftime('%Y-%m-%d')} UTC, "
                  f"warning window {result.days}d, "
-                 f"files scanned: {result.files_scanned} "
+                 f"{scanned_noun}: {result.files_scanned} "
                  f"(source: {result.source})")
     lines.append("")
     shown = result.expired + result.expiring + (result.safe if show_safe else [])
@@ -1664,7 +1835,9 @@ def render_text(result: ScanResult, show_safe: bool = False) -> str:
             f"{result.suppressed_in_docs} (counted as suppressed_in_docs "
             f"in JSON, not listed)")
     if result.unscanned:
-        lines.append(f"Unscanned files ({len(result.unscanned)}):")
+        unscanned_noun = "Endpoints not probed" if result.source == "live" \
+            else "Unscanned files"
+        lines.append(f"{unscanned_noun} ({len(result.unscanned)}):")
         for item in result.unscanned:
             lines.append(f"  - {_sanitize(item['path'])}: "
                          f"{_sanitize(item['reason'])}")
@@ -1718,6 +1891,9 @@ _SARIF_KIND_TEXT = {
                   "window",
     "openssl-expiry": "certificate notAfter recorded in committed "
                       "openssl output, past or within the warning window",
+    "live-certificate": "TLS certificate presented by a live endpoint "
+                        "(opt-in --live probe; chain not verified), past "
+                        "or within the warning window",
 }
 
 
@@ -1877,6 +2053,19 @@ def main(argv=None) -> int:
     parser.add_argument("--max-file-size", type=int, default=MAX_FILE_SIZE,
                         help="skip files larger than this many bytes "
                              "(they are reported as unscanned)")
+    parser.add_argument("--live", nargs="+", metavar="HOST", default=None,
+                        help="OPT-IN live mode: probe the named TLS "
+                             "endpoints (host or host:port, default port "
+                             "443) and report the expiry of the "
+                             "certificate each presents, instead of "
+                             "scanning a path. This is the only mode "
+                             "that uses the network, and only for the "
+                             "hosts named here; the chain is not "
+                             "verified (dates only, as in repo mode)")
+    parser.add_argument("--timeout", type=float, default=None,
+                        help="per-host timeout in seconds for --live "
+                             f"probes (default: {LIVE_TIMEOUT:g}); "
+                             "only applies with --live")
     args = parser.parse_args(argv)
     if args.json and args.sarif:
         parser.error("--json and --sarif are mutually exclusive "
@@ -1885,12 +2074,29 @@ def main(argv=None) -> int:
         parser.error("--days must be >= 0")
     if args.max_file_size < 0:
         parser.error("--max-file-size must be >= 0")
-    if not os.path.isdir(args.path):
-        print(f"expiry-radar: not a directory: {args.path}", file=sys.stderr)
-        return 3
     now = args.now or datetime.now(timezone.utc)
-    result = scan(args.path, now=now, days=args.days,
-                  max_file_size=args.max_file_size)
+    if args.live:
+        if args.path != ".":
+            parser.error("--live probes hosts instead of scanning a "
+                         "path; do not pass a path with --live")
+        if args.timeout is not None and args.timeout <= 0:
+            parser.error("--timeout must be > 0")
+        try:
+            for spec in args.live:
+                parse_live_target(spec)
+        except ValueError as exc:
+            parser.error(str(exc))
+        result = probe_live(args.live, now=now, days=args.days,
+                            timeout=args.timeout or LIVE_TIMEOUT)
+    else:
+        if args.timeout is not None:
+            parser.error("--timeout only applies with --live")
+        if not os.path.isdir(args.path):
+            print(f"expiry-radar: not a directory: {args.path}",
+                  file=sys.stderr)
+            return 3
+        result = scan(args.path, now=now, days=args.days,
+                      max_file_size=args.max_file_size)
     if args.sarif:
         print(json.dumps(render_sarif(result, show_safe=args.show_safe),
                          indent=2, ensure_ascii=False))

@@ -12,9 +12,12 @@ import base64
 import json
 import os
 import shutil
+import socket
+import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -1176,7 +1179,7 @@ class TestSarif(unittest.TestCase):
         self.assertIn("sarif-2.1.0", doc["$schema"])
         run = doc["runs"][0]
         self.assertEqual(run["tool"]["driver"]["name"], "Expiry Radar")
-        self.assertEqual(run["tool"]["driver"]["version"], "0.3.2")
+        self.assertEqual(run["tool"]["driver"]["version"], "0.4.0")
         json.dumps(doc)  # serialisable
 
     def test_results_crosscheck_json(self):
@@ -1427,6 +1430,248 @@ class IsoDatetimeExpiryTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(er.scan_dates('expires="' + value + '"',
                                                "config.py", NOW, 90), [])
+
+
+def _closed_port():
+    """A localhost port that is (almost certainly) not listening."""
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    sock.close()
+    return port
+
+
+def _fixture_cert_der():
+    b64 = er.PEM_RE.search(load_cert_pem()).group(1)
+    return base64.b64decode(b"".join(b64.split()))
+
+
+class TestLiveProbe(unittest.TestCase):
+    """--live probing: parsing, classification, failure handling.
+
+    Nothing here touches the public internet: classification tests
+    stub the fetch seam, failure tests use closed localhost ports,
+    and the end-to-end test serves a locally generated certificate
+    from a localhost TLS server.
+    """
+
+    def test_parse_targets(self):
+        self.assertEqual(er.parse_live_target("example.com"),
+                         ("example.com", 443, "example.com:443"))
+        self.assertEqual(er.parse_live_target("example.com:8443"),
+                         ("example.com", 8443, "example.com:8443"))
+        self.assertEqual(er.parse_live_target("127.0.0.1"),
+                         ("127.0.0.1", 443, "127.0.0.1:443"))
+        self.assertEqual(er.parse_live_target("[2001:db8::1]:8443"),
+                         ("2001:db8::1", 8443, "[2001:db8::1]:8443"))
+        self.assertEqual(er.parse_live_target("[2001:db8::1]"),
+                         ("2001:db8::1", 443, "[2001:db8::1]:443"))
+
+    def test_parse_targets_reject_bad_specs(self):
+        for bad in ("", "  ", "http://example.com", "example.com/path",
+                    "user@example.com", "exa mple.com", "example.com:0",
+                    "example.com:65536", "example.com:abc", ":443",
+                    "example.com:", "::1", "[2001:db8::1", "-bad-.com",
+                    "example..com"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    er.parse_live_target(bad)
+
+    def test_probe_classifies_presented_cert(self):
+        info = fixture_cert_info()
+        der = _fixture_cert_der()
+        with mock.patch.object(er, "fetch_presented_cert_der",
+                               return_value=der) as fetch:
+            result = er.probe_live(["probe.example.test"],
+                                   now=info.not_before, days=90)
+        fetch.assert_called_once_with("probe.example.test", 443,
+                                      er.LIVE_TIMEOUT)
+        self.assertEqual(result.source, "live")
+        self.assertEqual(result.files_scanned, 1)
+        self.assertEqual(result.unscanned, [])
+        self.assertEqual(len(result.findings), 1)
+        finding = result.findings[0]
+        self.assertEqual(finding.kind, "live-certificate")
+        self.assertEqual(finding.status, "expiring")  # 30d cert, 90d window
+        self.assertEqual(finding.path, "probe.example.test:443")
+        self.assertIn("CN=expiring-soon.example.test", finding.detail)
+        self.assertIn("chain not verified", finding.evidence)
+        self.assertEqual(result.exit_code(), 1)
+
+    def test_probe_classification_follows_clock_and_window(self):
+        info = fixture_cert_info()
+        der = _fixture_cert_der()
+        with mock.patch.object(er, "fetch_presented_cert_der",
+                               return_value=der):
+            expired = er.probe_live(
+                ["h"], now=info.not_after + timedelta(days=1), days=90)
+            safe = er.probe_live(["h"], now=info.not_before, days=10)
+        self.assertEqual(expired.findings[0].status, "expired")
+        self.assertEqual(expired.exit_code(), 2)
+        self.assertEqual(safe.findings[0].status, "safe")
+        self.assertEqual(safe.exit_code(), 0)
+
+    def test_probe_failure_is_unscanned_never_silent(self):
+        with mock.patch.object(er, "fetch_presented_cert_der",
+                               side_effect=OSError("connection refused")):
+            result = er.probe_live(["down.example.test"], now=NOW, days=90)
+        self.assertEqual(result.findings, [])
+        self.assertEqual(result.files_scanned, 0)
+        self.assertEqual(len(result.unscanned), 1)
+        self.assertEqual(result.unscanned[0]["path"],
+                         "down.example.test:443")
+        self.assertIn("live probe failed", result.unscanned[0]["reason"])
+        # Real failure, no mock: a closed localhost port.
+        result = er.probe_live([f"127.0.0.1:{_closed_port()}"],
+                               now=NOW, days=90, timeout=2.0)
+        self.assertEqual(result.findings, [])
+        self.assertEqual(len(result.unscanned), 1)
+        self.assertIn("live probe failed", result.unscanned[0]["reason"])
+
+    def test_probe_unparseable_cert_warns_and_is_unscanned(self):
+        with mock.patch.object(er, "fetch_presented_cert_der",
+                               return_value=b"not a certificate"):
+            result = er.probe_live(["weird.example.test"], now=NOW, days=90)
+        self.assertEqual(result.findings, [])
+        self.assertEqual(len(result.unscanned), 1)
+        self.assertIn("could not be parsed",
+                      result.unscanned[0]["reason"])
+        self.assertTrue(any("failed to parse" in w
+                            for w in result.warnings))
+
+    def test_probe_dedupes_targets(self):
+        calls = []
+
+        def fake_fetch(host, port, timeout):
+            calls.append((host, port))
+            return _fixture_cert_der()
+
+        with mock.patch.object(er, "fetch_presented_cert_der", fake_fetch):
+            result = er.probe_live(["dup.example.test", "dup.example.test"],
+                                   now=fixture_cert_now(), days=90)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(result.findings), 1)
+
+    def test_probe_reports_render_in_all_formats(self):
+        with mock.patch.object(er, "fetch_presented_cert_der",
+                               return_value=_fixture_cert_der()):
+            result = er.probe_live(["fmt.example.test"],
+                                   now=fixture_cert_now(), days=90)
+        text = er.render_text(result)
+        self.assertIn("endpoints probed: 1 (source: live)", text)
+        self.assertIn("live-certificate", text)
+        data = er.to_json_dict(result)
+        self.assertEqual(data["file_source"], "live")
+        self.assertEqual(data["findings"][0]["kind"], "live-certificate")
+        sarif = er.render_sarif(result)
+        rule_ids = {r["id"] for r in sarif["runs"][0]["tool"]
+                    ["driver"]["rules"]}
+        self.assertIn("live-certificate", rule_ids)
+
+    @unittest.skipUnless(shutil.which("openssl"),
+                         "openssl CLI not available")
+    def test_local_tls_server_end_to_end(self):
+        tmp = tempfile.mkdtemp(prefix="expiry-radar-live-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        cert = os.path.join(tmp, "cert.pem")
+        key = os.path.join(tmp, "key.pem")
+        subprocess.run(
+            ["openssl", "req", "-x509", "-newkey", "rsa:2048",
+             "-keyout", key, "-out", cert, "-days", "30", "-nodes",
+             "-subj", "/CN=live.example.test"],
+            check=True, capture_output=True, timeout=60)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(cert, key)
+        listener = socket.socket()
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(5)
+        listener.settimeout(0.2)
+        port = listener.getsockname()[1]
+        stopped = threading.Event()
+
+        def serve():
+            while not stopped.is_set():
+                try:
+                    conn, _ = listener.accept()
+                except (socket.timeout, OSError):
+                    continue
+                try:
+                    conn.settimeout(5)
+                    tls = context.wrap_socket(conn, server_side=True)
+                    tls.close()
+                except (ssl.SSLError, OSError):
+                    conn.close()
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        try:
+            result = er.probe_live([f"127.0.0.1:{port}"],
+                                   now=datetime.now(timezone.utc),
+                                   days=90, timeout=5.0)
+        finally:
+            stopped.set()
+            listener.close()
+            thread.join(timeout=5)
+        self.assertEqual(result.unscanned, [])
+        self.assertEqual(len(result.findings), 1)
+        finding = result.findings[0]
+        self.assertEqual(finding.kind, "live-certificate")
+        self.assertEqual(finding.status, "expiring")  # fresh 30-day cert
+        self.assertIn("CN=live.example.test", finding.detail)
+        self.assertEqual(finding.path, f"127.0.0.1:{port}")
+
+    def test_plain_tcp_endpoint_fails_cleanly(self):
+        listener = socket.socket()
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        port = listener.getsockname()[1]
+
+        def serve_once():
+            try:
+                conn, _ = listener.accept()
+                conn.sendall(b"this is not TLS\r\n")
+                conn.close()
+            except OSError:
+                pass
+            listener.close()
+
+        thread = threading.Thread(target=serve_once, daemon=True)
+        thread.start()
+        result = er.probe_live([f"127.0.0.1:{port}"], now=NOW, days=90,
+                               timeout=5.0)
+        thread.join(timeout=5)
+        self.assertEqual(result.findings, [])
+        self.assertEqual(len(result.unscanned), 1)
+        self.assertIn("live probe failed", result.unscanned[0]["reason"])
+
+    def run_cli(self, *args):
+        return subprocess.run([sys.executable,
+                               os.path.join(ROOT, "expiry_radar.py"), *args],
+                              capture_output=True, text=True, timeout=60)
+
+    def test_cli_live_json_against_closed_port(self):
+        proc = self.run_cli("--live", f"127.0.0.1:{_closed_port()}",
+                            "--json")
+        self.assertEqual(proc.returncode, 0)
+        data = json.loads(proc.stdout)
+        self.assertEqual(data["file_source"], "live")
+        self.assertEqual(data["summary"]["unscanned"], 1)
+        self.assertEqual(data["summary"]["findings"], 0)
+
+    def test_cli_live_usage_errors_are_3(self):
+        # A path together with --live.
+        proc = self.run_cli("fixtures", "--live", "example.com")
+        self.assertEqual(proc.returncode, 3)
+        # A malformed target.
+        proc = self.run_cli("--live", "http://example.com")
+        self.assertEqual(proc.returncode, 3)
+        # --timeout without --live, and a non-positive timeout.
+        proc = self.run_cli("--timeout", "5", "fixtures")
+        self.assertEqual(proc.returncode, 3)
+        proc = self.run_cli("--live", "example.com", "--timeout", "0")
+        self.assertEqual(proc.returncode, 3)
 
 
 if __name__ == "__main__":
