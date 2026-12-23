@@ -44,8 +44,11 @@ re-reads them.</p>
 <p><a href="https://github.com/RakTikoo/expiry-radar">Expiry Radar</a>
 walks a repo's files, parses the expiry dates that are already there,
 and reports days-to-expiry per item. It is a single Python file,
-standard library only: no network, no account, no token, and scanned
-files are read as bytes and never executed.</p>
+standard library only: no account, no token, no network for the scan
+itself, and scanned files are read as bytes and never executed. The
+one network exception is opt-in: <code>--live HOST …</code> probes
+the named TLS endpoints and reports the expiry of the certificate
+each presents.</p>
 
 <h2>What it finds</h2>
 
@@ -59,6 +62,7 @@ files are read as bytes and never executed.</p>
   <tr><td>OpenSSL text output</td><td>Committed <code>notAfter=</code> and <code>Not After :</code> lines. <code>notBefore</code> never flags.</td></tr>
   <tr><td>Certificate containers</td><td>Every certificate inside PKCS#12 and PKCS#7 files, classified like a standalone cert.</td></tr>
   <tr><td>Embedded certificates</td><td>A bare base64 string that decodes to one complete X.509 certificate, and PEM blocks carried as JSON string literals.</td></tr>
+  <tr><td>Live certificates (opt-in)</td><td>With <code>--live HOST …</code>, the certificate a named TLS endpoint presents, classified like any other cert. The chain is not verified — an expired or self-signed cert is exactly what this mode exists to catch — and endpoints that cannot be probed are listed with the reason, never silently passed.</td></tr>
 </table>
 
 <p>Changelog and documentation files are exempt for every kind — a 2019
@@ -69,7 +73,7 @@ findings are counted in the JSON report, never silently dropped.</p>
 
 <p>Expiry Radar is a single file, Python 3.9+, nothing to install:</p>
 
-<pre><code>curl -O https://raw.githubusercontent.com/RakTikoo/expiry-radar/v0.3.2/expiry_radar.py
+<pre><code>curl -O https://raw.githubusercontent.com/RakTikoo/expiry-radar/v0.4.0/expiry_radar.py
 python3 expiry_radar.py /path/to/repo</code></pre>
 
 <p>Or as a command:</p>
@@ -101,7 +105,7 @@ keeps one living tracking issue per repo — are in the
 <h2>What this is not</h2>
 
 <ul>
-  <li><strong>It does not monitor live services.</strong> It reads what is committed in a repo; it does not connect to your servers or check a certificate in production.</li>
+  <li><strong>It does not monitor live services.</strong> It reads what is committed in a repo. The opt-in <code>--live</code> mode is a one-shot probe of the hosts you name on the command line — no polling, no daemon, nothing is contacted in a default scan.</li>
   <li><strong>It does not verify signatures.</strong> For certificates and JWTs it answers "when does it stop working", not "is it authentic".</li>
   <li><strong>Password-encrypted PKCS#12 contents cannot be read</strong> without the password — the scan reports the container with a warning ("expiry not checked") instead of passing it silently.</li>
   <li><strong>Some files are listed as unscanned, never silently passed</strong> — files over 5 MiB, symlinks, and binary files that are not whole-file DER certificates.</li>

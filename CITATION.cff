@@ -3,8 +3,8 @@ message: "If you use this software, please cite it as below."
 authors:
   - name: RakTikoo
 title: "expiry-radar: find certificates and tokens in your repo that will expire"
-version: 0.3.2
-date-released: 2026-12-17
+version: 0.4.0
+date-released: 2026-12-22
 license: MIT
 url: "https://github.com/RakTikoo/expiry-radar"
 repository-code: "https://github.com/RakTikoo/expiry-radar"
@@ -12,7 +12,8 @@ abstract: >-
   Walks the git-tracked files of a repository and reports everything that
   will break on a known future date: expiring X.509 certificates, committed
   JWTs past their exp claim, and hardcoded valid-until dates in fixtures.
-  Python standard library only; no network, no LLM.
+  Python standard library only; no LLM. An opt-in --live mode probes
+  named TLS endpoints; the default scan is offline.
 keywords:
   - certificates
   - expiry

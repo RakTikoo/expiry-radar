@@ -7,8 +7,13 @@ Expiry Radar is a **static, read-only** scanner:
 - It reads scanned files as bytes. It **never executes, imports, or
   evaluates** scanned code, and never follows symlinks (symlinked files are
   reported as unscanned).
-- It makes **no network calls**, needs no account or token, and sends
-  nothing anywhere. The CLI is a single stdlib-only Python file.
+- The repo scan makes **no network calls**, needs no account or token,
+  and sends nothing anywhere. The one exception is the opt-in
+  `--live HOST …` mode: only when the operator explicitly passes it
+  does the tool open TLS connections, and only to the hosts named on
+  the command line, to read the certificate each presents (the chain
+  is not verified — dates only). The CLI is a single stdlib-only
+  Python file.
 - **JWTs are never printed in full.** Evidence is redacted to the first
   8 characters plus an ellipsis, and the `iss` / `sub` / `aud` claims
   are never printed at all. Fixture-date evidence lines have JWT-shaped

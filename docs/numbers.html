@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" type="image/png" href="icon.png">
 <title>Measured results — Expiry Radar by RakTikoo</title>
-<meta name="description" content="Expiry Radar's own numbers, verified from the repository on 2026-11-30: 119 tests passing, 48 fixture cases (17 clean, 24 fault, 7 edge), and zero false positives on the clean and edge cases of its planted corpus — with the caveat stated.">
+<meta name="description" content="Expiry Radar's own numbers, verified from the repository on 2026-12-22: 131 tests passing, 48 fixture cases (17 clean, 24 fault, 7 edge), and zero false positives on the clean and edge cases of its planted corpus — with the caveat stated.">
 <style>
   body { font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height: 1.55; color: #1a1a1a; max-width: 44rem; margin: 2rem auto; padding: 0 1rem; }
   h1 { font-size: 1.7rem; line-height: 1.25; }
@@ -25,19 +25,21 @@
 
 <p>These are Expiry Radar's own numbers, taken from the
 <a href="https://github.com/RakTikoo/expiry-radar">repository</a> and
-re-verified by running its test suite on 2026-11-30
-(Expiry Radar 0.3.2, the current release).</p>
+re-verified by running its test suite on 2026-12-22
+(Expiry Radar 0.4.0, the current release).</p>
 
 <h2>The test suite</h2>
 
 <pre><code>$ python3 run_tests.py
-Ran 119 tests — OK</code></pre>
+Ran 131 tests — OK</code></pre>
 
-<p>119 tests, all passing. The suite covers the eight artefact kinds
+<p>131 tests, all passing. The suite covers the eight artefact kinds
 the scanner reads (certificates, JWTs, hardcoded dates, epoch values,
 JWK/JWKS <code>exp</code>, OpenSSL text output, PKCS#12 / PKCS#7
-containers, embedded certificates), the text, JSON and SARIF reports,
-and the CLI's exit codes.</p>
+containers, embedded certificates), the opt-in live TLS probe
+(classification, failure handling, and a localhost end-to-end run —
+no test touches the public internet), the text, JSON and SARIF
+reports, and the CLI's exit codes.</p>
 
 <h2>The fixture corpus</h2>
 

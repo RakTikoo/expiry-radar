@@ -8,8 +8,11 @@ precision are very welcome.
 ## The rules of the house
 
 1. **Standard library only.** `expiry_radar.py` must run on a stock
-   Python 3.9+ install with zero dependencies, no network access, no
-   account and no token. PRs that add a dependency will be declined.
+   Python 3.9+ install with zero dependencies, no account and no
+   token, and the repo scan must need no network access (the opt-in
+   `--live` probe is the only network code, and it may only ever
+   contact hosts named on the command line). PRs that add a
+   dependency will be declined.
 2. **Deterministic.** Same input, same report. No clocks other than
    the explicit `--now`, no randomness, no environment-dependent
    behaviour (the one time that slipped in — a JSON recursion limit —

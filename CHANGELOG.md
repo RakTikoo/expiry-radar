@@ -2,7 +2,32 @@
 
 All notable changes to Expiry Radar, newest first. Versions are tagged
 on GitHub (`v0.1`, `v0.2`, …) and consumers pin them as
-`uses: RakTikoo/expiry-radar@v0.3.2`.
+`uses: RakTikoo/expiry-radar@v0.4.0`.
+
+## v0.4.0 — 2026-12-22
+
+- **Live TLS probing (opt-in)**: `expiry-radar --live HOST …` connects
+  to the named endpoints and classifies the certificate each server
+  presents, with the same parser, warning window, reports (text /
+  `--json` / `--sarif`, new finding kind `live-certificate`) and exit
+  codes as the repo scan. Targets are `host` or `host:port` (default
+  443, IPv6 in brackets); `--timeout` sets the per-host timeout
+  (default 10 s). This is the tool's only network mode, and only for
+  the hosts named on the command line — the default repo scan is
+  unchanged and fully offline.
+- The presented certificate's chain is **not** verified, by design:
+  an expired or self-signed certificate cannot complete a verified
+  handshake, and those are exactly the certificates this mode exists
+  to report. Findings state "chain not verified" in their evidence.
+  Failed probes (DNS, refused connection, non-TLS endpoint, timeout,
+  unparseable certificate) are listed as "Endpoints not probed" with
+  the reason — never silently passed — and mark the SARIF invocation
+  unsuccessful; they do not change the exit code.
+- Tests: 119 → 131. The live tests never touch the public internet:
+  classification is tested against a stubbed fetch, failures against
+  closed localhost ports and a non-TLS localhost endpoint, and the
+  end-to-end path against a local TLS server presenting a locally
+  generated certificate.
 
 ## v0.3.2 — 2026-12-17
 

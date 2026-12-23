@@ -12,8 +12,12 @@
 
 One job, done deterministically: walk the git-tracked files, parse the
 dates that are already sitting there, and report days-to-expiry per item.
-Python standard library only. No network, no account, no token, no LLM.
-Scanned files are read as bytes and never executed.
+Python standard library only. No account, no token, no LLM, and no
+network for the scan itself.
+Scanned files are read as bytes and never executed. The single network
+exception is the opt-in [`--live`](#live-mode-probe-a-deployed-certificate---live-opt-in)
+probe: off by default, it connects only to hosts you name, only when
+you ask.
 
 **Install in one step:** `pip install expiry-radar`,
 then run `expiry-radar /path/to/repo` — or just download the single
@@ -58,10 +62,10 @@ nobody runs.
 ## Install & run
 
 Expiry Radar is a single file, Python 3.9+, nothing to install.
-Get the file (pinned to the v0.3.2 release):
+Get the file (pinned to the v0.4.0 release):
 
 ```bash
-curl -O https://raw.githubusercontent.com/RakTikoo/expiry-radar/v0.3.2/expiry_radar.py
+curl -O https://raw.githubusercontent.com/RakTikoo/expiry-radar/v0.4.0/expiry_radar.py
 python3 expiry_radar.py /path/to/repo
 ```
 
@@ -96,6 +100,7 @@ python3 expiry_radar.py . --sarif             # SARIF 2.1.0 (code scanning)
 python3 expiry_radar.py . --days 30           # warn only within 30 days
 python3 expiry_radar.py . --show-safe         # also list safe artefacts
 python3 expiry_radar.py . --now 2027-01-01    # "what breaks by New Year?"
+python3 expiry_radar.py --live example.com    # opt-in: probe a live endpoint
 ```
 
 **For agent users:** this repository ships a `SKILL.md` for AI agents. Install it with `npx skills add RakTikoo/expiry-radar`.
@@ -108,6 +113,45 @@ python3 expiry_radar.py . --now 2027-01-01    # "what breaks by New Year?"
 | 1 | something expiring within `--days` (default 90) |
 | 2 | something already expired |
 | 3 | usage error — bad arguments, invalid `--now`, `--days` / `--max-file-size` < 0, or a non-directory path. Never a finding; CI should treat 3 as a broken invocation, not as expiry. |
+
+### Live mode: probe a deployed certificate (`--live`, opt-in)
+
+The repo scan above is fully offline and stays that way. If the
+certificate you care about lives on a server rather than in a repo,
+`--live` is the one explicit exception:
+
+```bash
+python3 expiry_radar.py --live example.com api.example.com:8443
+python3 expiry_radar.py --live example.com --json      # same reports
+python3 expiry_radar.py --live example.com --timeout 5 # per-host timeout (s)
+```
+
+For each named endpoint it opens a TLS connection (SNI is sent, so
+multi-certificate servers present the right cert), reads the
+certificate the server *presents*, and classifies its `notAfter` with
+the same window, reports and exit codes as a certificate found in a
+repo. Targets are `host` or `host:port` (default port 443; IPv6 in
+brackets, `[2001:db8::1]:8443`).
+
+Honest limits, stated plainly:
+
+- **The chain is not verified.** An expired or self-signed certificate
+  cannot complete a verified handshake — and those are exactly the
+  certificates this mode exists to catch — so the probe reads the
+  presented certificate without validating it, the same "dates only,
+  no signature checks" stance as repo mode. The finding's evidence
+  says so. A man-in-the-middle could present a different certificate;
+  this answers "when does the cert on this endpoint expire", not "is
+  this endpoint authentic".
+- **A failed probe is never a silent pass.** DNS failures, refused
+  connections, non-TLS endpoints, timeouts and unparseable
+  certificates are listed as "Endpoints not probed" with the reason
+  (and flip the SARIF invocation to `executionSuccessful: false`).
+  They do not change the exit code — the exit code remains the
+  findings verdict, exactly as unscanned files behave in repo mode —
+  so read the report, not just the code.
+- **Only the hosts you name are contacted**, once each, with a 10 s
+  default timeout. Nothing is probed in a default scan, ever.
 
 ### What it finds
 
@@ -176,6 +220,10 @@ python3 expiry_radar.py . --now 2027-01-01    # "what breaks by New Year?"
    base64 (keys, tokens, hashes) never parses, so it never flags. A
    PEM block carried as a JSON string literal (newlines escaped as
    `\n`) is read as a PEM block.
+9. **Live certificates** *(v0.4, opt-in)* — with `--live HOST …`, the
+   certificate a named TLS endpoint presents, classified exactly like
+   a certificate found in the repo. Off by default; see
+   [Live mode](#live-mode-probe-a-deployed-certificate---live-opt-in).
 
 ### SARIF output
 
@@ -224,7 +272,7 @@ repo ships one for its own test corpus.
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: RakTikoo/expiry-radar@v0.3.2
+- uses: RakTikoo/expiry-radar@v0.4.0
 ```
 
 Or copy [`examples/expiry-radar.yml`](examples/expiry-radar.yml) into
@@ -267,7 +315,9 @@ print(status, days_left)  # expiring 29
 
 For a whole-repo scan from Python, call
 `expiry_radar.scan(root, now, days)` and render the result with
-`render_text` / `to_json_dict`.
+`render_text` / `to_json_dict`. The opt-in live probe is
+`expiry_radar.probe_live(targets, now, days)` — it returns the same
+`ScanResult` shape; `parse_live_target` validates one target string.
 
 ## Use with an AI agent
 
@@ -280,8 +330,11 @@ standard ties the skill's name to its folder.
 
 ## MVP scope — what is NOT in v1
 
-- **No live-endpoint probing.** Nothing connects to your servers; only
-  artefacts *in the repo* are read.
+- **No live-endpoint probing by default.** The repo scan never
+  connects to anything; only artefacts *in the repo* are read. The
+  `--live` mode above is the single opt-in exception, and it contacts
+  only the hosts named on the command line. There is no background
+  monitoring, polling or daemon mode.
 - **No renewal.** It never mints, rotates, or replaces certificates or
   tokens. It tells you the date; fixing it is your job.
 - **No SaaS / hosted anything.** No accounts, no dashboards, no telemetry.
@@ -302,7 +355,7 @@ standard ties the skill's name to its folder.
 
 ```bash
 python3 make_fixtures.py   # regenerate the fixture corpus (needs openssl CLI)
-python3 run_tests.py       # 119 tests, stdlib unittest, zero dependencies
+python3 run_tests.py       # 131 tests, stdlib unittest, zero dependencies
 ```
 
 The corpus comes first in this project: 33 cases under
@@ -322,7 +375,8 @@ artefacts need no simulation and are included for real (a JWT with
 
 ## Security
 
-Static analysis only; see [SECURITY.md](SECURITY.md).
+Static analysis by default (the opt-in `--live` probe is the one
+exception); see [SECURITY.md](SECURITY.md).
 
 ## License
 

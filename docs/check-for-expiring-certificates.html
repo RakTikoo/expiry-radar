@@ -28,16 +28,17 @@ minted once and never re-read — until the day they fail. This page is
 the procedure for reading them in advance, with
 <a href="https://github.com/RakTikoo/expiry-radar">Expiry Radar by
 RakTikoo</a> as the worked example: get the file, point it at a repo,
-and read days-to-expiry per item. The scan is offline and
+and read days-to-expiry per item. The repo scan is offline and
 deterministic — nothing leaves your machine, scanned files are read
 as bytes and never executed, and the same repo always gets the same
-answer.</p>
+answer. (The separate opt-in <code>--live</code> mode probes named
+TLS endpoints instead; it is never part of a repo scan.)</p>
 
 <h2>1. Get Expiry Radar</h2>
 
 <p>It is a single Python file (3.9+, standard library only):</p>
 
-<pre><code>curl -O https://raw.githubusercontent.com/RakTikoo/expiry-radar/v0.3.2/expiry_radar.py</code></pre>
+<pre><code>curl -O https://raw.githubusercontent.com/RakTikoo/expiry-radar/v0.4.0/expiry_radar.py</code></pre>
 
 <p>Or install it as a command:
 <code>pip install git+https://github.com/RakTikoo/expiry-radar</code>,
@@ -109,12 +110,14 @@ keeps <strong>one</strong> tracking issue per repo, edited in place
 on each run and closed when the scan comes back clean:</p>
 
 <pre><code>- uses: actions/checkout@v4
-- uses: RakTikoo/expiry-radar@v0.3.2</code></pre>
+- uses: RakTikoo/expiry-radar@v0.4.0</code></pre>
 
 <h2>Honest limits</h2>
 
 <p>Expiry Radar reads what is committed; it does not monitor live
-services or verify signatures. Certificates a PKCS#12 container
+services or verify signatures. Its opt-in <code>--live</code> probe
+reads the certificate a named endpoint presents without verifying
+its chain — dates only, exactly as in a repo scan. Certificates a PKCS#12 container
 stores password-encrypted cannot be read without the password — the
 container is reported with a warning instead of passing silently.
 The full limits list is on the <a href="index.html">index page</a>
