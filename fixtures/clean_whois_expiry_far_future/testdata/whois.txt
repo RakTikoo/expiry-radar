@@ -1,0 +1,5 @@
+Domain Name: EXAMPLE.TEST
+Creation Date: 2020-01-15T00:00:00Z
+Updated Date: 2024-03-02T00:00:00Z
+Registrar Registration Expiration Date: 2035-06-15T04:00:00Z
+Registry Expiry Date: 2035-06-15T04:00:00Z

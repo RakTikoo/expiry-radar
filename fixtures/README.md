@@ -17,20 +17,23 @@ Each case is a directory with a `case.json` manifest:
 }
 ```
 
-Groups (44 cases):
+Groups (52 cases):
 
-- `clean_*` (15) — must produce **zero** findings: no artefacts, far-future
+- `clean_*` (19) — must produce **zero** findings: no artefacts, far-future
   cert, far-future JWT, far-future fixture date, historical dates in a
   changelog/docs, stamp/record dates in sample paths (the KiCad
   title-block regression case), a chained PEM of two far-future certs,
-  epoch/JWK/openssl-output traps, and far-future certificates carried
-  in a PKCS#12 container, a PKCS#7 bundle, and bare base64 in JSON.
-- `fault_*` (22) — exactly the planted findings, one fault per case
+  epoch/JWK/openssl-output traps, far-future certificates carried
+  in a PKCS#12 container, a PKCS#7 bundle, and bare base64 in JSON, and
+  far-future WHOIS / registrar expiry lines (creation and updated dates
+  in the same WHOIS output stay quiet).
+- `fault_*` (26) — exactly the planted findings, one fault per case
   (except `fault_fixture_date_expiring`, which plants the same date on two
   lines on purpose, and `fault_expired_and_expiring_mix`, which proves
   exit code 2 outranks 1). Includes expiring certificates carried in a
-  PKCS#12 container, a PKCS#7 bundle, bare base64 in JSON, and a PEM
-  block inside a JSON string literal.
+  PKCS#12 container, a PKCS#7 bundle, bare base64 in JSON, a PEM
+  block inside a JSON string literal, and expired/expiring WHOIS and
+  registrar expiry lines.
 - `edge_*` (7) — binary blob with cert-like bytes, malformed JWT-shaped
   strings, malformed PEM, a 6 MiB file (must appear as unscanned, its
   planted expired JWT must be neither found nor silently passed), a

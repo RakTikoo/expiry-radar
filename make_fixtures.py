@@ -350,6 +350,43 @@ def main() -> int:
         "expected_findings": [{"kind": "fixture-date", "status": "expiring"}],
         "expected_safe": 0, "expected_exit": 1})
 
+    # ---- WHOIS / registrar expiry lines -----------------------------------
+    write_case("clean_whois_expiry_far_future", {
+        "testdata/whois.txt":
+            "Domain Name: EXAMPLE.TEST\n"
+            "Creation Date: 2020-01-15T00:00:00Z\n"
+            "Updated Date: 2024-03-02T00:00:00Z\n"
+            "Registrar Registration Expiration Date: "
+            "2035-06-15T04:00:00Z\n"
+            "Registry Expiry Date: 2035-06-15T04:00:00Z\n",
+    }, {"description": "clean: WHOIS expiry lines far in the future "
+                        "(creation and updated dates carry no expiry cue)",
+        "expected_findings": [], "expected_safe": 2, "expected_exit": 0})
+
+    write_case("clean_whois_expiry_date_far_future", {
+        "testdata/whois-expiry.txt": "Expiry Date: 2034-01-20T00:00:00Z\n",
+    }, {"description": "clean: plain WHOIS Expiry Date line far in the future",
+        "expected_findings": [], "expected_safe": 1, "expected_exit": 0})
+
+    write_case("fault_whois_registrar_expired", {
+        "testdata/whois.txt":
+            "Domain Name: EXPIRED.TEST\n"
+            "Creation Date: 2015-05-01T04:00:00Z\n"
+            "Registrar Registration Expiration Date: "
+            "2020-05-01T04:00:00Z\n",
+    }, {"description": "fault: Registrar Registration Expiration Date in "
+                        "the past",
+        "expected_findings": [{"kind": "fixture-date", "status": "expired"}],
+        "expected_safe": 0, "expected_exit": 2})
+
+    write_case("fault_whois_registry_expiring", {
+        "testdata/whois.txt":
+            "Domain Name: EXPIRING.TEST\n"
+            "Registry Expiry Date: " + d(25) + "T04:00:00Z\n",
+    }, {"description": "fault: Registry Expiry Date 25 days after generation",
+        "expected_findings": [{"kind": "fixture-date", "status": "expiring"}],
+        "expected_safe": 0, "expected_exit": 1})
+
     # Fixed-clock ISO datetime regressions survive full corpus regeneration.
     write_case("fault_iso_datetime_expired", {
         "settings.json": (
