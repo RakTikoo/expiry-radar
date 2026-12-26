@@ -1,0 +1,8 @@
+{
+  "description": "clean: WHOIS expiry lines far in the future (creation and updated dates carry no expiry cue)",
+  "expected_findings": [],
+  "expected_safe": 2,
+  "expected_exit": 0,
+  "now": "2026-12-26",
+  "days": 90
+}
