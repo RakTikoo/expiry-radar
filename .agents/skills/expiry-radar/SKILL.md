@@ -41,6 +41,13 @@ pipx install git+https://github.com/RakTikoo/expiry-radar
 uv tool install git+https://github.com/RakTikoo/expiry-radar
 ```
 
+Or with Nix (this repo is a flake):
+
+```bash
+nix run github:RakTikoo/expiry-radar
+nix profile install github:RakTikoo/expiry-radar
+```
+
 ## Run
 
 Scan a repository:
