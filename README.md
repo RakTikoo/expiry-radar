@@ -271,7 +271,7 @@ repo ships one for its own test corpus.
 ## GitHub Action
 
 ```yaml
-- uses: actions/checkout@v4
+- uses: actions/checkout@v6
 - uses: RakTikoo/expiry-radar@v0.4.0
 ```
 
