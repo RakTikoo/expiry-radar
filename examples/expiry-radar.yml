@@ -45,7 +45,7 @@ jobs:
   expiry-radar:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       # The published Action runs the scan (text report, teed to
       # expiry-radar-report.txt) and outputs the scanner's exit code.
