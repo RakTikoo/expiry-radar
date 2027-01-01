@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/png" href="icon.png">
+<title>Not every date in a repo is an expiry — Expiry Radar by RakTikoo</title>
+<meta name="description" content="A scanner that flags every date in a repo drowns the real expiries in noise. Expiry Radar's first date rule produced 8 findings on a real project tree and all 8 were false — every one a KiCad title-block drawing date. The three measured versions of the rule, and the limit that remains.">
+<style>
+  body { font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height: 1.55; color: #1a1a1a; max-width: 44rem; margin: 2rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.7rem; line-height: 1.25; }
+  h2 { font-size: 1.2rem; margin-top: 2rem; }
+  code { background: #f0f0f0; padding: 0.1em 0.3em; border-radius: 3px; font-size: 0.92em; }
+  pre { background: #f6f6f6; padding: 0.8rem 1rem; border-radius: 6px; overflow-x: auto; }
+  pre code { background: none; padding: 0; }
+  table { border-collapse: collapse; margin: 1rem 0; }
+  th, td { border: 1px solid #ccc; padding: 0.35rem 0.7rem; text-align: left; }
+  footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid #ddd; font-size: 0.9rem; color: #555; }
+  a { color: #0b5cad; }
+</style>
+</head>
+<body>
+
+<h1>Not every date in a repo is an expiry</h1>
+
+<p>Real expiries hide in a repository: a certificate's
+<code>notAfter</code>, a committed token's <code>exp</code>, a
+"valid until" date in a fixture. But a repository is also full of
+dates that are not expiries at all — changelog dates, historical
+dates, the drawing date stamped on a board's title block. A scanner
+that flags every date it sees produces noise, and the real expiries
+drown in it. The hard half of the problem is the dates to leave
+alone.</p>
+
+<h2>Measured: three versions of one rule</h2>
+
+<p>Expiry Radar's fixture-date rule went through three versions
+because of runs on real project trees, recorded in the project's
+<a href="https://github.com/RakTikoo/expiry-radar/blob/main/ANALYSIS.md">analysis document</a>
+(measurements from 2026-11-10):</p>
+
+<table>
+  <tr><th>Version</th><th>Rule</th><th>What the runs showed</th></tr>
+  <tr><td>1</td><td>Any ISO date in a fixture-like path counts.</td><td>8 findings on the 282-file KiCad Preflight tree — 8 of 8 false positives, every one a KiCad title-block drawing date. On Expiry Radar's own repo: 57 findings, mostly noise. Unusable.</td></tr>
+  <tr><td>2</td><td>A date also needs an expiry cue word on its line, or key syntax (<code>valid_until = …</code>).</td><td>KiCad tree: 0 findings. Own repo: 26 findings, 13 real and 13 false — the remaining false ones were prose and path-name uses of the word "expired".</td></tr>
+  <tr><td>3</td><td>Bare "expired" and "notAfter" dropped as cue words — as field names they are already caught by the key-syntax rule; as prose they only narrate status.</td><td>Three sibling project trees: 0 findings. Own repo: 18 findings, 13 real, 5 false.</td></tr>
+</table>
+
+<p>The 5 remaining false positives are one shape: the expiry-key
+literals inside Expiry Radar's own fixture generator and test file —
+the scanner's own code describing the patterns it plants. They are
+handled by the project's ignore file, not by weakening the rule.</p>
+
+<p>The KiCad drawing-date shape is now a permanent regression case
+in the fixture corpus (<code>clean_stamp_dates_in_samples</code>),
+so a future rule change that starts flagging drawing dates fails
+the suite. On the corpus as a whole — 52 planted cases — false
+positives on the clean and edge cases are 0. That corpus is planted
+and self-authored, and the project says so on its
+<a href="numbers.html">measured results</a> page: it proves the
+scanner does what its specification says, not that it is right on
+arbitrary repos.</p>
+
+<h2>Exact where it can be, a heuristic where it cannot</h2>
+
+<p>Certificates and JWTs are not guessed at: certificates are parsed
+and tokens are decoded, so their expiry dates are exact. Fixture
+dates are different in kind — a date in a text file carries no field
+name that settles what it means — so that one rule is a
+precision-tuned heuristic, and the project documents it as one
+rather than hiding it.</p>
+
+<h2>The limit that remains</h2>
+
+<p>A valid-until date with no cue word and no key syntax — a bare
+date alone in a golden file — is not caught. That is a documented
+limitation of the tool, stated in the analysis document: the rule
+would rather miss that shape than go back to flagging every date in
+the tree.</p>
+
+<h2>Scan a repo</h2>
+
+<pre><code>pip install expiry-radar
+expiry-radar /path/to/repo</code></pre>
+
+<p>Expiry Radar scans a repository locally and reports
+days-to-expiry per item — certificates, JWTs, and hardcoded
+valid-until dates. The scan is offline, scanned files are read as
+bytes and never executed, and files it cannot scan are listed as
+unscanned, never silently passed.</p>
+
+<footer>
+  <p><a href="https://github.com/RakTikoo/expiry-radar">Expiry Radar by RakTikoo</a> — free and open source (MIT)</p>
+</footer>
+
+</body>
+</html>
