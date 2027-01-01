@@ -355,7 +355,7 @@ standard ties the skill's name to its folder.
 
 ```bash
 python3 make_fixtures.py   # regenerate the fixture corpus (needs openssl CLI)
-python3 run_tests.py       # 131 tests, stdlib unittest, zero dependencies
+python3 run_tests.py       # 136 tests, stdlib unittest, zero dependencies
 ```
 
 The corpus comes first in this project: 33 cases under
