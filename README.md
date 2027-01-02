@@ -59,6 +59,8 @@ random Tuesday, a demo that dies mid-presentation. The expiry dates are
 knowable *today*, from the repo alone. Expiry Radar is the calendar check
 nobody runs.
 
+**Web page:** https://raktikoo.github.io/tools/expiry-radar/
+
 ## Install & run
 
 Expiry Radar is a single file, Python 3.9+, nothing to install.
