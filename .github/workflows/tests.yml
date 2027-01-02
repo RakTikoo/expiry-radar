@@ -24,3 +24,29 @@ jobs:
           set +e
           python3 expiry_radar.py fixtures/fault_jwt_expired_2020 --now 2026-11-10
           test $? -eq 2
+
+  web-hash:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Browser copy matches the tool file
+        run: cmp expiry_radar.py docs/py/expiry_radar.py
+
+  web-parity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Expected results (CPython)
+        run: python tools/web_parity_expected.py > /tmp/expected.json
+      - name: Pyodide runtime
+        run: |
+          mkdir -p /tmp/pyodide-env && cd /tmp/pyodide-env
+          npm init -y >/dev/null 2>&1 && npm install pyodide@0.27.7 >/dev/null 2>&1
+      - name: Browser results match (Pyodide)
+        run: PYODIDE_DIR=/tmp/pyodide-env/node_modules/pyodide node tools/web_parity.mjs /tmp/expected.json

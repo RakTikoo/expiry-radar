@@ -4,3 +4,5 @@ __pycache__/
 expiry-radar.json
 expiry-radar-report.txt
 issue-body.md
+__pycache__/
+*.pyc

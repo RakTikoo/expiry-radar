@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scan files for expiring certificates, tokens and dates — expiry-radar web scanner</title>
+<meta name="description" content="Scan a set of files for expiring X.509 certificates, committed JWTs past their expiry, and hardcoded valid-until dates, in your browser. Free, no install, nothing is uploaded: the real expiry-radar runs in your browser.">
+<style>
+  :root{--ink:#1c2733;--muted:#5a6a78;--line:#d4dde4;--bg:#f6f8fa;--panel:#fff;--accent:#b3261e;--ok:#1d7a3a;--bad:#b3261e;--warn:#9a6a00}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  main{max-width:880px;margin:0 auto;padding:28px 18px 60px}
+  h1{font-size:28px;margin:0 0 4px} h1 .name{color:var(--accent)}
+  .sub{color:var(--muted);margin:0 0 20px}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:18px;margin:0 0 18px}
+  label{font-weight:600;display:block;margin-bottom:6px}
+  textarea{width:100%;min-height:130px;resize:vertical;font:13px/1.45 ui-monospace,Menlo,Consolas,monospace;border:1px solid var(--line);border-radius:8px;padding:10px;color:var(--ink);background:#fbfcfd}
+  input[type=text],input[type=date],input[type=number]{font:inherit;font-size:15px;border:1px solid var(--line);border-radius:8px;padding:8px 10px;color:var(--ink);background:#fff;width:100%}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px 16px;margin-top:12px}
+  .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px}
+  button{font:inherit;font-weight:600;cursor:pointer;border:1px solid var(--accent);border-radius:8px;background:var(--accent);color:#fff;padding:9px 18px}
+  button.secondary{background:#fff;color:var(--accent)} button:disabled{opacity:.55;cursor:wait}
+  .status{color:var(--muted)} .verdict{font-size:20px;font-weight:700;margin:0 0 6px}
+  .verdict.valid{color:var(--ok)} .verdict.invalid{color:var(--bad)} .verdict.warn{color:var(--warn)}
+  pre.out{white-space:pre-wrap;font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;background:#fbfcfd;border:1px solid var(--line);border-radius:8px;padding:10px;margin:8px 0 0}
+  .hidden{display:none}
+  .fineprint{color:var(--muted);font-size:14px} a{color:var(--accent)}
+  ul.files{margin:6px 0 0;padding-left:18px;font:13px/1.5 ui-monospace,Menlo,Consolas,monospace}
+  footer{margin-top:3rem;padding-top:1rem;border-top:1px solid #ddd;font-size:.9rem;color:#555}
+  .panel.dragging{outline:2px dashed var(--accent);outline-offset:-6px}
+</style>
+</head>
+<body>
+<main>
+  <h1><span class="name">expiry-radar</span> — scan files for things that expire</h1>
+  <p class="sub">
+    Add the files you want checked — certificates, config, fixtures, code — and
+    expiry-radar looks for the artefacts that break on a known future date:
+    expiring X.509 certificates, committed JWTs past their <code>exp</code>, and
+    hardcoded valid-until dates. It also refuses to cry wolf: historical dates,
+    sample data and documentation dates are recognised and left alone. It runs
+    entirely in your browser; <strong>nothing is uploaded</strong> — your files
+    never leave this page.
+  </p>
+
+  <div class="panel" id="dropPanel">
+    <label for="pasteName">Paste one file</label>
+    <div class="grid" style="margin-top:0">
+      <div>
+        <label for="pasteName" style="font-weight:400;">File name</label>
+        <input type="text" id="pasteName" placeholder="e.g. certs/server.pem">
+      </div>
+      <div>
+        <label for="file" style="font-weight:400;">or add files by upload (any number)</label>
+        <input id="file" type="file" multiple>
+      </div>
+    </div>
+    <textarea id="pasteBody" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----&#10;..."></textarea>
+    <div class="row">
+      <button id="addPaste" class="secondary" type="button">Add pasted file</button>
+      <span class="fineprint">You can also drag files onto this panel and drop them.</span>
+    </div>
+    <p class="fineprint" style="margin-bottom:0">Files to scan:</p>
+    <ul class="files" id="fileList"><li>(none yet — add a file, upload, or use the sample)</li></ul>
+    <div class="grid">
+      <div>
+        <label for="now">Scan as of (date)</label>
+        <input type="date" id="now">
+      </div>
+      <div>
+        <label for="days">Warning window, days</label>
+        <input type="number" id="days" value="90" min="0">
+      </div>
+    </div>
+    <div class="row">
+      <button id="run" disabled>Loading the scanner…</button>
+      <button id="sample" class="secondary" type="button">Try the sample files</button>
+      <button id="clear" class="secondary" type="button">Clear files</button>
+    </div>
+    <p class="status" id="status">Loading the scanner (a few seconds, first visit only)…</p>
+  </div>
+
+  <div class="panel hidden" id="resultPanel">
+    <p class="verdict" id="verdict"></p>
+    <pre class="out" id="summary"></pre>
+    <div class="row">
+      <button id="dltext" class="secondary" type="button">Download text report</button>
+      <button id="dljson" class="secondary" type="button">Download JSON report</button>
+      <button id="report" class="secondary" type="button">Download shareable report (HTML)</button>
+    </div>
+    <p class="fineprint">The shareable report is one self-contained HTML file with the findings — save it, or attach it where the files are discussed.</p>
+  </div>
+
+  <p class="fineprint">
+    The browser scanner runs the same expiry-radar code as the installable tool —
+    one standard-library file, the same file for file; the project's CI runs both
+    over the same fixture folders (expired, expiring, mixed and clean cases, in
+    text and JSON modes) and requires the results to match exactly. Two honest
+    differences from the installable tool: the browser build cannot use the git
+    tracked-file list, so it walks the files you give it (the installable tool
+    does the same outside a git repository), and the opt-in <code>--live</code>
+    TLS-probe mode is not available here — it needs real network connections.
+    Free and open source (MIT) —
+    <a href="https://github.com/RakTikoo/expiry-radar">the expiry-radar
+    repository</a> has the full details.
+  </p>
+
+  <footer>
+    <p><a href="index.html">expiry-radar</a> · <a href="not-every-date-is-an-expiry.html">Not every date is an expiry</a> · <a href="check-for-expiring-certificates.html">Checking for expiring certificates</a></p>
+    <p><a href="https://github.com/RakTikoo/expiry-radar">expiry-radar by RakTikoo</a> — free and open source (MIT)</p>
+    <p>More free checkers: <a href="https://raktikoo.github.io/bjd/check.html">bjd time converter</a> · <a href="https://raktikoo.github.io/epochmatch/check.html">epochmatch catalogue matcher</a> · <a href="https://raktikoo.github.io/labunits/check.html">labunits unit converter</a> · <a href="https://raktikoo.github.io/">all the tools at raktikoo.github.io</a></p>
+  </footer>
+</main>
+
+<script src="https://cdn.jsdelivr.net/pyodide/v0.27.7/full/pyodide.js"></script>
+<script>
+"use strict";
+const SAMPLE_PEM = "-----BEGIN CERTIFICATE-----\nMIIDaDCCAlCgAwIBAgIUcx1gCcQ1KrEu65jAOilPh/XYOwowDQYJKoZIhvcNAQEL\nBQAwRTEjMCEGA1UEAwwaZXhwaXJpbmctc29vbi5leGFtcGxlLnRlc3QxHjAcBgNV\nBAoMFUV4cGlyeSBSYWRhciBGaXh0dXJlczAeFw0yNjExMTEwMzIzMTdaFw0yNjEy\nMTEwMzIzMTdaMEUxIzAhBgNVBAMMGmV4cGlyaW5nLXNvb24uZXhhbXBsZS50ZXN0\nMR4wHAYDVQQKDBVFeHBpcnkgUmFkYXIgRml4dHVyZXMwggEiMA0GCSqGSIb3DQEB\nAQUAA4IBDwAwggEKAoIBAQCg836qP9J1JFY1g/ACW/rRTAuWjS4CoSjevWt5/TXg\nbVmFO5+jP3uSN1OkaZNukFj4hL2E6L+Y3CJE5T0EfeAt5jXyrrxuwE0uj6YKRC0u\nfNrsTvaNg3J52DSN02do3xUwI+PgMs3BEyMyLtoVtzLSx4GKGHNZqxRJ154SIeDD\ndSCF3yM8fVNtpqRxAGLO3AQ2nwIpOSFIPw3wlwl7k18O9JPEo92X3KaQB7hKUL2a\nCau9fZyxMhrRVsYCHX3e0UJJkNGJzcw+Ymc51j19AVYE03ZWi2+ArbK7KOW0F+SX\nKp3iZ4TE6nHNmgXxIs0t7uoHKlkaj8f9wFaduzn68os9AgMBAAGjUDBOMB0GA1Ud\nDgQWBBTeUWAqw06SdKdKUnyfBZoSjnvJczAfBgNVHSMEGDAWgBTeUWAqw06SdKdK\nUnyfBZoSjnvJczAMBgNVHRMBAf8EAjAAMA0GCSqGSIb3DQEBCwUAA4IBAQAZGNjl\nmIr+5hjoQ/leycmYZZ06O5S8lT/V3JU8UrcJdAdj/7DGEjOtYeZszzqgOKCnrh3A\nzdw/gc2rA4ltTXhW3/5el6Q/Nal4JGgbK5BU5O3B4fqQaulCX00uXoRXaZI5g5O5\n8Jh+LbhGUXlKS/cpMx/a6XPM/q7THU3f6m82dd+YkuRY/le6rj1qvZvWLYhBY1wD\nH5yrgLdIFLcpvZImDcFQMjAxHdPwbnmwtx7dvVA67y23aJ7hpTu9ScXRLb2f/Z/a\nhBQhpRsm8ZXKnVBxCP8bRjAHKHFYc4wlyVb4OTyzHv761Q0rcLKhE/QEkf4BPvo3\n69dnjzLES/d5WjWv\n-----END CERTIFICATE-----\n";
+const SAMPLE_NOW = "2027-01-10";
+let pyodide=null, files=new Map(), lastText="", lastJson="", lastCode=null;
+const $=(id)=>document.getElementById(id);
+async function init(){
+  pyodide=await loadPyodide({indexURL:"https://cdn.jsdelivr.net/pyodide/v0.27.7/full/"});
+  pyodide.FS.mkdir("/pkg"); pyodide.FS.mkdir("/work");
+  const r=await fetch("py/expiry_radar.py"); if(!r.ok) throw new Error("could not load expiry_radar.py");
+  pyodide.FS.writeFile("/pkg/expiry_radar.py", await r.text());
+  // expiry_radar.py imports ssl at module level, but only its --live probe
+  // uses it; scanning never touches it, and Pyodide has no ssl module.
+  // This stand-in fails loudly if it is ever called.
+  pyodide.runPython([
+    "import sys, types",
+    "_ssl = types.ModuleType('ssl')",
+    "class SSLError(OSError):",
+    "    pass",
+    "_ssl.SSLError = SSLError",
+    "_ssl.CERT_NONE = 0",
+    "_ssl.PROTOCOL_TLS_CLIENT = 16",
+    "def _no_tls(*a, **k):",
+    "    raise RuntimeError('TLS probing is not available in the browser build')",
+    "_ssl.SSLContext = _no_tls",
+    "sys.modules['ssl'] = _ssl",
+    "sys.path.insert(0, '/pkg')"
+  ].join("\n"));
+  const today=new Date(); $("now").value=today.toISOString().slice(0,10);
+  $("status").textContent="Scanner ready. It runs the same code as the expiry-radar tool you can install, here in your browser.";
+  const b=$("run"); b.disabled=false; b.textContent="Scan the files";
+}
+function esc(s){return String(s).replace(/[&<>"']/g,(c)=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function renderFileList(){
+  const ul=$("fileList"); ul.innerHTML="";
+  if(!files.size){ ul.innerHTML="<li>(none yet — add a file, upload, or use the sample)</li>"; return; }
+  for(const [name, bytes] of files){ const li=document.createElement("li"); li.textContent=name+" ("+bytes.length+" bytes)"; ul.appendChild(li); }
+}
+function addFile(name, bytes){ files.set(name.replace(/^\/+/, ""), bytes); renderFileList(); }
+function runScan(){
+  if(!files.size){ $("status").textContent="Add at least one file first."; return null; }
+  pyodide.runPython("import shutil, os\nif os.path.exists('/work/scan'): shutil.rmtree('/work/scan')\nos.makedirs('/work/scan')");
+  for(const [name, bytes] of files){
+    const parts=name.split("/").filter(Boolean);
+    let dir="/work/scan";
+    for(const part of parts.slice(0,-1)){ dir+="/"+part; try{ pyodide.FS.mkdir(dir); }catch(e){} }
+    pyodide.globals.set("fb", bytes);
+    pyodide.globals.set("fp", dir+"/"+parts[parts.length-1]);
+    pyodide.runPython("open(fp,'wb').write(bytes(fb.to_py()))");
+  }
+  pyodide.globals.set("nowVal", $("now").value || new Date().toISOString().slice(0,10));
+  pyodide.globals.set("daysVal", String(Math.max(0, parseInt($("days").value||"90",10)||0)));
+  const jsonText=pyodide.runPython([
+    "import io, json, contextlib",
+    "import expiry_radar",
+    "def _run(extra):",
+    "    _o, _e = io.StringIO(), io.StringIO()",
+    "    try:",
+    "        with contextlib.redirect_stdout(_o), contextlib.redirect_stderr(_e):",
+    "            _c = expiry_radar.main(['/work/scan', '--now', nowVal, '--days', daysVal] + extra)",
+    "    except SystemExit as _x:",
+    "        _c = _x.code if isinstance(_x.code, int) else 3",
+    "    return _c, _o.getvalue(), _e.getvalue()",
+    "_c1, _t, _e1 = _run([])",
+    "_c2, _j, _e2 = _run(['--json'])",
+    "json.dumps({'code': _c1, 'text': _t, 'stderr': _e1, 'json': _j})"
+  ].join("\n"));
+  return JSON.parse(jsonText);
+}
+function showResult(){
+  const res=runScan(); if(!res) return;
+  lastText=res.text; lastJson=res.json; lastCode=res.code;
+  const panel=$("resultPanel"); panel.classList.remove("hidden");
+  const v=$("verdict");
+  if(res.code===2){ v.textContent="EXPIRED — something in these files has already expired"; v.className="verdict invalid"; }
+  else if(res.code===1){ v.textContent="EXPIRING — something expires inside the window"; v.className="verdict warn"; }
+  else if(res.code===0){ v.textContent="NOTHING DUE — no expiry inside the window"; v.className="verdict valid"; }
+  else { v.textContent="THE SCAN STOPPED — see the message below"; v.className="verdict invalid"; }
+  $("summary").textContent=(res.text||"").replaceAll("/work/scan","your files").trim()||(res.stderr||"").trim();
+  panel.scrollIntoView({behavior:"smooth",block:"nearest"});
+}
+function buildReport(){
+  const when=new Date().toISOString().slice(0,16).replace("T"," ")+" UTC";
+  let findings=[];
+  try{ const d=JSON.parse(lastJson); findings=(d.findings||[]); }catch(e){}
+  const rows=findings.map(f=>"<tr><td>"+esc(f.status||"")+"</td><td>"+esc(f.kind||"")+"</td><td>"+esc(f.path||"")+":"+esc(f.line||"")+"</td><td>"+esc(f.detail||f.message||"")+"</td></tr>").join("\n");
+  return "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>expiry-radar report</title><style>body{font:15px/1.55 -apple-system,'Segoe UI',Roboto,sans-serif;color:#1c2733;max-width:880px;margin:0 auto;padding:28px 18px}table{border-collapse:collapse;font:13px/1.45 ui-monospace,Menlo,Consolas,monospace}td,th{border:1px solid #d4dde4;padding:4px 8px}pre{white-space:pre-wrap;font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;background:#f6f8fa;border:1px solid #d4dde4;border-radius:8px;padding:10px}footer{margin-top:2rem;color:#5a6a78;font-size:.9rem}</style></head><body>"
+    +"<h1>expiry-radar report</h1><p>Scanned "+files.size+" file(s) on "+esc(when)+", in the browser — nothing was uploaded.</p><pre>"+esc((lastText||"").replaceAll("/work/scan","your files").trim())+"</pre>"
+    +(rows?"<table><tr><th>Status</th><th>Kind</th><th>Where</th><th>Detail</th></tr>"+rows+"</table>":"")
+    +"<footer><p>Checked by <a href=\"https://raktikoo.github.io/tools/expiry-radar/\">expiry-radar</a> · <a href=\"https://github.com/RakTikoo/expiry-radar\">expiry-radar by RakTikoo</a> — free and open source (MIT)</p></footer></body></html>";
+}
+function download(name, content, type){
+  const blob=new Blob([content],{type:type||"text/plain"}); const a=document.createElement("a");
+  a.href=URL.createObjectURL(blob); a.download=name; a.click(); URL.revokeObjectURL(a.href);
+}
+$("run").addEventListener("click", showResult);
+$("sample").addEventListener("click", ()=>{
+  files=new Map();
+  addFile("certs/server.pem", new TextEncoder().encode(SAMPLE_PEM));
+  addFile("notes.txt", new TextEncoder().encode("Deployment notes.\nThe sample certificate above is a test fixture; the scan date is set to 2027-01-10 so its expiry shows.\n"));
+  $("now").value=SAMPLE_NOW; $("days").value="90";
+  if(pyodide) showResult();
+});
+$("clear").addEventListener("click", ()=>{ files=new Map(); renderFileList(); });
+$("addPaste").addEventListener("click", ()=>{
+  const name=$("pasteName").value.trim(), body=$("pasteBody").value;
+  if(!name){ $("status").textContent="Give the pasted file a name first."; return; }
+  if(!body){ $("status").textContent="Paste the file's contents first."; return; }
+  addFile(name, new TextEncoder().encode(body));
+  $("pasteBody").value=""; $("pasteName").value="";
+});
+$("file").addEventListener("change", async (ev)=>{
+  for(const f of ev.target.files){ addFile(f.name, new Uint8Array(await f.arrayBuffer())); }
+  ev.target.value="";
+});
+const dropPanel=$("dropPanel");
+["dragenter","dragover"].forEach(t=>dropPanel.addEventListener(t,(ev)=>{ ev.preventDefault(); dropPanel.classList.add("dragging"); }));
+["dragleave","drop"].forEach(t=>dropPanel.addEventListener(t,(ev)=>{ ev.preventDefault(); dropPanel.classList.remove("dragging"); }));
+dropPanel.addEventListener("drop", async (ev)=>{
+  const fl=ev.dataTransfer&&ev.dataTransfer.files;
+  if(fl) for(const f of fl){ addFile(f.name, new Uint8Array(await f.arrayBuffer())); }
+});
+$("dltext").addEventListener("click", ()=>{ if(lastText) download("expiry-radar-report.txt", lastText.replaceAll("/work/scan","your files")); });
+$("dljson").addEventListener("click", ()=>{ if(lastJson) download("expiry-radar-report.json", lastJson, "application/json"); });
+$("report").addEventListener("click", ()=>{ if(lastText) download("expiry-radar-report.html", buildReport(), "text/html"); });
+init().catch((err)=>{ $("status").textContent="The scanner could not be loaded ("+err.message+"). Check your connection and reload the page."; });
+</script>
+</body>
+</html>
